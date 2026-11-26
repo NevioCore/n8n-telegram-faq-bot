@@ -1,0 +1,235 @@
+{
+  "name": "Telegram Q&A Bot (OpenAI)",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram account"
+        }
+      },
+      "notes": "Receives every message sent to the bot (webhook is registered automatically when the workflow is activated).",
+      "id": "964f0ec5-73c4-53c0-8e1c-3569cb3735d1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.message.text }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Is text message?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "notes": "Ignores stickers, photos etc.",
+      "id": "809ba4f5-20eb-59c4-a442-92cea933e7c8"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== EDIT YOUR Q&A HERE =====\n// One entry per question. Paraphrased questions are matched by the AI.\nconst QA = [\n  { q: \"What are your opening hours?\", a: \"We are open Monday to Friday, 9:00-18:00.\" },\n  { q: \"How can I contact support?\", a: \"Write to support@example.com, we reply within 24 hours.\" },\n  { q: \"How much does shipping cost?\", a: \"Shipping is free from 50 EUR, otherwise 4.90 EUR.\" },\n];\nconst FALLBACK = \"Sorry, I don't have an answer for that yet. A team member will get back to you.\";\n// ==============================\n\nconst msg = $input.first().json.message || {};\nconst text = (msg.text || \"\").trim();\nconst list = QA.map((x, i) => `${i + 1}. Q: ${x.q}\\n   A: ${x.a}`).join(\"\\n\");\nconst system = [\n  \"You are a support bot. Answer ONLY using the Q&A list below.\",\n  \"Pick the entry whose question means the same as the user's message (it may be paraphrased or in another language) and reply with its answer, in the user's language.\",\n  `If no entry fits, reply exactly: ${FALLBACK}`,\n  \"Never invent facts.\",\n  \"\", \"Q&A list:\", list,\n].join(\"\\n\");\nreturn [{ json: {\n  chatId: msg.chat ? msg.chat.id : null,\n  userText: text,\n  fallback: FALLBACK,\n  body: { model: \"gpt-4o-mini\", temperature: 0, max_tokens: 400,\n          messages: [{ role: \"system\", content: system }, { role: \"user\", content: text.slice(0, 2000) }] },\n} }];"
+      },
+      "name": "Build prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        -100
+      ],
+      "notes": "EDIT THE Q&A LIST HERE. Builds the OpenAI request from the Q&A pairs.",
+      "id": "e70043c9-e335-5dca-9256-717996540cc8"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "name": "OpenAI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -100
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "",
+          "name": "OpenAI account"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "notes": "Matches the question to the Q&A list. On error, the bottom output sends the fallback.",
+      "id": "e5048382-c4e7-55ec-8514-bdfb1b32633a"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Basic logging: visible in n8n > Executions. Returns the reply for the Telegram node.\nconst res = $input.first().json;\nconst reply = (res.choices && res.choices[0] && res.choices[0].message.content || \"\").trim();\nconst prev = $('Build prompt').first().json;\nconsole.log(JSON.stringify({ chatId: prev.chatId, question: prev.userText, reply }));\nreturn [{ json: { chatId: prev.chatId, reply: reply || prev.fallback } }];"
+      },
+      "name": "Log + pick reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -200
+      ],
+      "id": "91984181-059c-57c7-bba2-db1bb2973286"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Send answer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        -200
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram account"
+        }
+      },
+      "id": "f4bfb598-d750-533f-ae45-569fb3c31876"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Build prompt').first().json.chatId }}",
+        "text": "={{ $('Build prompt').first().json.fallback }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Send fallback (error)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        40
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram account"
+        }
+      },
+      "notes": "Used when OpenAI is down or the key is wrong, so users never get silence.",
+      "id": "c7410490-ab4e-5b82-a357-c55dca5cc37e"
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Is text message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is text message?": {
+      "main": [
+        [
+          {
+            "node": "Build prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Build prompt": {
+      "main": [
+        [
+          {
+            "node": "OpenAI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI": {
+      "main": [
+        [
+          {
+            "node": "Log + pick reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send fallback (error)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log + pick reply": {
+      "main": [
+        [
+          {
+            "node": "Send answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
